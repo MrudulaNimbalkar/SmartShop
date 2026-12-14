@@ -1,0 +1,475 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Shop owner account profile linked to Firebase Email/Password authentication.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "pin": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "activeCategory": {
+          "type": "string",
+          "enum": ["grocery", "medical", "hardware", "stationery", "other"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "name", "email", "phone", "activeCategory", "createdAt", "updatedAt"]
+    },
+    "ShopProfile": {
+      "title": "ShopProfile",
+      "description": "Isolated shop settings per category for a shop owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["grocery", "medical", "hardware", "stationery", "other"]
+        },
+        "shopName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "customCategoryName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "upiId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "upiApp": {
+          "type": "string",
+          "enum": ["Google Pay", "PhonePe", "Paytm", "BHIM", "Any UPI"]
+        },
+        "bankName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "accountNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "ifscCode": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "gstPercent": {
+          "type": "number"
+        },
+        "seeded": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "category",
+        "shopName",
+        "customCategoryName",
+        "address",
+        "upiId",
+        "upiApp",
+        "bankName",
+        "accountNumber",
+        "ifscCode",
+        "gstPercent",
+        "seeded",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProductDoc": {
+      "title": "ProductDoc",
+      "description": "Shop inventory product strictly scoped to one shop category.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "barcode": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "nameMr": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "category": {
+          "type": "string",
+          "enum": ["grocery", "medical", "hardware", "stationery", "other"]
+        },
+        "isLoose": {
+          "type": "boolean"
+        },
+        "unit": {
+          "type": "string",
+          "enum": ["kg", "litre", "pcs", "pack", "meter", "strip"]
+        },
+        "price": {
+          "type": "number"
+        },
+        "costPrice": {
+          "type": "number"
+        },
+        "stockQty": {
+          "type": "number"
+        },
+        "minStockAlert": {
+          "type": "number"
+        },
+        "expiryDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "name",
+        "category",
+        "isLoose",
+        "unit",
+        "price",
+        "stockQty",
+        "minStockAlert",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BillDoc": {
+      "title": "BillDoc",
+      "description": "Completed or cancelled customer invoice within a specific shop category.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "billNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "items": {
+          "type": "array"
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "discountType": {
+          "type": "string",
+          "enum": ["flat", "percent"]
+        },
+        "discountValue": {
+          "type": "number"
+        },
+        "discountAmount": {
+          "type": "number"
+        },
+        "gstPercent": {
+          "type": "number"
+        },
+        "gstAmount": {
+          "type": "number"
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["upi", "cash", "bank", "udhar", "split"]
+        },
+        "paymentSplit": {
+          "type": "object"
+        },
+        "customerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "cancelled"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "billNumber",
+        "items",
+        "subtotal",
+        "discountType",
+        "discountValue",
+        "discountAmount",
+        "gstPercent",
+        "gstAmount",
+        "totalAmount",
+        "paymentMode",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StockInLogDoc": {
+      "title": "StockInLogDoc",
+      "description": "Incoming supplier stock entry with optional compressed challan photo.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supplierNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "photoDataUrl": {
+          "type": "string",
+          "maxLength": 250000
+        },
+        "items": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "id", "supplierNote", "items", "createdAt"]
+    },
+    "UdharCustomerDoc": {
+      "title": "UdharCustomerDoc",
+      "description": "Customer credit khata ledger scoped to a single shop category.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "totalCredit": {
+          "type": "number"
+        },
+        "totalPaid": {
+          "type": "number"
+        },
+        "balanceDue": {
+          "type": "number"
+        },
+        "history": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "name",
+        "phone",
+        "totalCredit",
+        "totalPaid",
+        "balanceDue",
+        "history",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExpenseDoc": {
+      "title": "ExpenseDoc",
+      "description": "Shop operating expense scoped strictly to a single shop category.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["grocery", "medical", "hardware", "stationery", "other"]
+        },
+        "expenseType": {
+          "type": "string",
+          "enum": ["rent", "electricity", "salary", "transport", "supplies", "other"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["cash", "upi", "bank"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "id", "category", "expenseType", "amount", "note", "paymentMode", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Shop owner profile and active shop category selection."
+    },
+    "/users/{userId}/shops/{category}": {
+      "schema": {
+        "$ref": "#/entities/ShopProfile"
+      },
+      "description": "Per-category shop configuration (grocery, medical, hardware, stationery, other)."
+    },
+    "/users/{userId}/shops/{category}/products/{productId}": {
+      "schema": {
+        "$ref": "#/entities/ProductDoc"
+      },
+      "description": "Products isolated to a specific shop category."
+    },
+    "/users/{userId}/shops/{category}/bills/{billId}": {
+      "schema": {
+        "$ref": "#/entities/BillDoc"
+      },
+      "description": "Bills isolated to a specific shop category."
+    },
+    "/users/{userId}/shops/{category}/stockLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/StockInLogDoc"
+      },
+      "description": "Incoming stock logs isolated to a specific shop category."
+    },
+    "/users/{userId}/shops/{category}/udharCustomers/{customerId}": {
+      "schema": {
+        "$ref": "#/entities/UdharCustomerDoc"
+      },
+      "description": "Udhar credit ledger customers isolated to a specific shop category."
+    },
+    "/users/{userId}/shops/{category}/expenses/{expenseId}": {
+      "schema": {
+        "$ref": "#/entities/ExpenseDoc"
+      },
+      "description": "Shop expenses isolated to a specific shop category."
+    }
+  }
+}

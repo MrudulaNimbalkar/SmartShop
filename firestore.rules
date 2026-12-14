@@ -1,0 +1,399 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Primitives & Helpers
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCategory(cat) {
+      return cat in ['grocery', 'medical', 'hardware', 'stationery', 'other'];
+    }
+
+    function isValidUnit(unit) {
+      return unit in ['kg', 'litre', 'pcs', 'pack', 'meter', 'strip'];
+    }
+
+    function isValidUpiApp(app) {
+      return app in ['Google Pay', 'PhonePe', 'Paytm', 'BHIM', 'Any UPI'];
+    }
+
+    function isValidPaymentMode(mode) {
+      return mode in ['upi', 'cash', 'bank', 'udhar', 'split'];
+    }
+
+    function isValidExpenseType(t) {
+      return t in ['rent', 'electricity', 'salary', 'transport', 'supplies', 'other'];
+    }
+
+    function isValidPaymentSplit(split) {
+      return split is map
+        && split.keys().hasAll(['cash', 'upi', 'bank', 'udhar'])
+        && split.keys().hasOnly(['cash', 'upi', 'bank', 'udhar'])
+        && split.cash is number && split.cash >= 0 && split.cash <= 100000000
+        && split.upi is number && split.upi >= 0 && split.upi <= 100000000
+        && split.bank is number && split.bank >= 0 && split.bank <= 100000000
+        && split.udhar is number && split.udhar >= 0 && split.udhar <= 100000000;
+    }
+
+    function shopExists(userId, category) {
+      return exists(/databases/$(database)/documents/users/$(userId)/shops/$(category));
+    }
+
+    // =========================================================================
+    // Validation Blueprints
+    // =========================================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'phone', 'pin', 'activeCategory', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'phone', 'pin', 'activeCategory', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.phone is string && data.phone.size() <= 20
+        && data.pin is string && data.pin.size() <= 4
+        && data.activeCategory is string && isValidCategory(data.activeCategory)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShopProfile(data, userId, category) {
+      return data.keys().hasAll([
+          'ownerId', 'category', 'shopName', 'customCategoryName', 'address',
+          'upiId', 'upiApp', 'bankName', 'accountNumber', 'ifscCode',
+          'gstPercent', 'seeded', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'category', 'shopName', 'customCategoryName', 'address',
+          'upiId', 'upiApp', 'bankName', 'accountNumber', 'ifscCode',
+          'gstPercent', 'seeded', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.category is string && data.category == category && isValidCategory(data.category)
+        && data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 100
+        && data.customCategoryName is string && data.customCategoryName.size() <= 60
+        && data.address is string && data.address.size() <= 200
+        && data.upiId is string && data.upiId.size() <= 80
+        && data.upiApp is string && isValidUpiApp(data.upiApp)
+        && data.bankName is string && data.bankName.size() <= 80
+        && data.accountNumber is string && data.accountNumber.size() <= 32
+        && data.ifscCode is string && data.ifscCode.size() <= 16
+        && data.gstPercent is number && data.gstPercent >= 0 && data.gstPercent <= 28
+        && data.seeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data, userId, category, productId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'name', 'category', 'isLoose', 'unit',
+          'price', 'stockQty', 'minStockAlert', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'barcode', 'name', 'nameMr', 'imageUrl',
+          'category', 'isLoose', 'unit', 'price', 'costPrice', 'stockQty',
+          'minStockAlert', 'expiryDate', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.id is string && data.id == productId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('barcode' in data) || (data.barcode is string && data.barcode.size() <= 64))
+        && (!('nameMr' in data) || (data.nameMr is string && data.nameMr.size() <= 120))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 150000))
+        && (!('expiryDate' in data) || (data.expiryDate is string && data.expiryDate.size() <= 20))
+        && data.category is string && data.category == category && isValidCategory(data.category)
+        && data.isLoose is bool
+        && data.unit is string && isValidUnit(data.unit)
+        && data.price is number && data.price >= 0 && data.price <= 10000000
+        && (!('costPrice' in data) || (data.costPrice is number && data.costPrice >= 0 && data.costPrice <= 10000000))
+        && data.stockQty is number && data.stockQty >= 0 && data.stockQty <= 10000000
+        && data.minStockAlert is number && data.minStockAlert >= 0 && data.minStockAlert <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBill(data, userId, billId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'billNumber', 'items', 'subtotal',
+          'discountType', 'discountValue', 'discountAmount',
+          'gstPercent', 'gstAmount', 'totalAmount',
+          'paymentMode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'billNumber', 'items', 'subtotal',
+          'discountType', 'discountValue', 'discountAmount',
+          'gstPercent', 'gstAmount', 'totalAmount',
+          'paymentMode', 'paymentSplit', 'customerName', 'customerPhone',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.id is string && data.id == billId && isValidId(data.id)
+        && data.billNumber is string && data.billNumber.size() >= 1 && data.billNumber.size() <= 64
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 100 && data.items[0] is map
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 100000000
+        && data.discountType in ['flat', 'percent']
+        && data.discountValue is number && data.discountValue >= 0 && data.discountValue <= 100000000
+        && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 100000000
+        && data.gstPercent is number && data.gstPercent >= 0 && data.gstPercent <= 28
+        && data.gstAmount is number && data.gstAmount >= 0 && data.gstAmount <= 100000000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000000
+        && data.paymentMode is string && isValidPaymentMode(data.paymentMode)
+        && (!('paymentSplit' in data) || isValidPaymentSplit(data.paymentSplit))
+        && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 80))
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 20))
+        && data.status in ['completed', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStockLog(data, userId, logId) {
+      return data.keys().hasAll(['ownerId', 'id', 'supplierNote', 'items', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'id', 'supplierNote', 'photoDataUrl', 'items', 'createdAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.id is string && data.id == logId && isValidId(data.id)
+        && data.supplierNote is string && data.supplierNote.size() <= 200
+        && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 250000))
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 100 && data.items[0] is map
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUdharCustomer(data, userId, customerId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'name', 'phone', 'totalCredit',
+          'totalPaid', 'balanceDue', 'history', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'name', 'phone', 'totalCredit',
+          'totalPaid', 'balanceDue', 'history', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.id is string && data.id == customerId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.phone is string && data.phone.size() <= 20
+        && data.totalCredit is number && data.totalCredit >= 0 && data.totalCredit <= 100000000
+        && data.totalPaid is number && data.totalPaid >= 0 && data.totalPaid <= 100000000
+        && data.balanceDue is number && data.balanceDue >= 0 && data.balanceDue <= 100000000
+        && data.history is list && data.history.size() <= 100 && (data.history.size() == 0 || data.history[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExpense(data, userId, category, expenseId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'category', 'expenseType', 'amount', 'note', 'paymentMode', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'category', 'expenseType', 'amount', 'note', 'paymentMode', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.id is string && data.id == expenseId && isValidId(data.id)
+        && data.category is string && data.category == category && isValidCategory(data.category)
+        && data.expenseType is string && isValidExpenseType(data.expenseType)
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && data.note is string && data.note.size() <= 160
+        && data.paymentMode in ['cash', 'upi', 'bank']
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Match Blocks (Strict Per-Owner & Per-Shop-Category Isolation)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'pin', 'activeCategory', 'updatedAt']);
+
+      allow delete: if false;
+
+      match /shops/{category} {
+        allow get: if isOwner(userId) && isValidCategory(category);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidCategory(category)
+          && isValidShopProfile(incoming(), userId, category)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isOwner(userId)
+          && isValidCategory(category)
+          && isValidShopProfile(incoming(), userId, category)
+          && incoming().ownerId == existing().ownerId
+          && incoming().category == existing().category
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'shopName', 'customCategoryName', 'address', 'upiId', 'upiApp',
+            'bankName', 'accountNumber', 'ifscCode', 'gstPercent', 'seeded', 'updatedAt'
+          ]);
+
+        allow delete: if false;
+
+        match /products/{productId} {
+          allow get: if isOwner(userId) && isValidCategory(category) && isValidId(productId);
+          allow list: if isOwner(userId) && isValidCategory(category) && existing().ownerId == request.auth.uid;
+
+          allow create: if isOwner(userId)
+            && isValidCategory(category)
+            && isValidId(productId)
+            && isValidProduct(incoming(), userId, category, productId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && shopExists(userId, category);
+
+          allow update: if isOwner(userId)
+            && isValidCategory(category)
+            && isValidId(productId)
+            && isValidProduct(incoming(), userId, category, productId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().id == existing().id
+            && incoming().category == existing().category
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && shopExists(userId, category)
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'barcode', 'name', 'nameMr', 'imageUrl', 'isLoose', 'unit',
+                'price', 'costPrice', 'stockQty', 'minStockAlert', 'expiryDate', 'updatedAt'
+              ])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'price', 'costPrice', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'price', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'updatedAt'])
+            );
+
+          allow delete: if isOwner(userId)
+            && isValidCategory(category)
+            && isValidId(productId)
+            && shopExists(userId, category);
+        }
+
+        match /bills/{billId} {
+          allow get: if isOwner(userId) && isValidCategory(category) && isValidId(billId);
+          allow list: if isOwner(userId) && isValidCategory(category) && existing().ownerId == request.auth.uid;
+
+          allow create: if isOwner(userId)
+            && isValidCategory(category)
+            && isValidId(billId)
+            && isValidBill(incoming(), userId, billId)
+            && incoming().status == 'completed'
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && shopExists(userId, category);
+
+          allow update: if isOwner(userId)
+            && isValidCategory(category)
+            && isValidId(billId)
+            && isValidBill(incoming(), userId, billId)
+            && existing().status == 'completed'
+            && incoming().status == 'cancelled'
+            && incoming().ownerId == existing().ownerId
+            && incoming().id == existing().id
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && shopExists(userId, category)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+          allow delete: if false;
+        }
+
+        match /stockLogs/{logId} {
+          allow get: if isOwner(userId) && isValidCategory(category) && isValidId(logId);
+          allow list: if isOwner(userId) && isValidCategory(category) && existing().ownerId == request.auth.uid;
+
+          allow create: if isOwner(userId)
+            && isValidCategory(category)
+            && isValidId(logId)
+            && isValidStockLog(incoming(), userId, logId)
+            && incoming().createdAt == request.time
+            && shopExists(userId, category);
+
+          allow update: if false;
+          allow delete: if false;
+        }
+
+        match /udharCustomers/{customerId} {
+          allow get: if isOwner(userId) && isValidCategory(category) && isValidId(customerId);
+          allow list: if isOwner(userId) && isValidCategory(category) && existing().ownerId == request.auth.uid;
+
+          allow create: if isOwner(userId)
+            && isValidCategory(category)
+            && isValidId(customerId)
+            && isValidUdharCustomer(incoming(), userId, customerId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && shopExists(userId, category);
+
+          allow update: if isOwner(userId)
+            && isValidCategory(category)
+            && isValidId(customerId)
+            && isValidUdharCustomer(incoming(), userId, customerId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().id == existing().id
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && shopExists(userId, category)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'phone', 'totalCredit', 'totalPaid', 'balanceDue', 'history', 'updatedAt'
+            ]);
+
+          allow delete: if false;
+        }
+
+        match /expenses/{expenseId} {
+          allow get: if isOwner(userId) && isValidCategory(category) && isValidId(expenseId);
+          allow list: if isOwner(userId) && isValidCategory(category) && existing().ownerId == request.auth.uid;
+
+          allow create: if isOwner(userId)
+            && isValidCategory(category)
+            && isValidId(expenseId)
+            && isValidExpense(incoming(), userId, category, expenseId)
+            && incoming().createdAt == request.time
+            && shopExists(userId, category);
+
+          allow update: if false;
+
+          allow delete: if isOwner(userId)
+            && isValidCategory(category)
+            && isValidId(expenseId)
+            && shopExists(userId, category);
+        }
+      }
+    }
+  }
+}

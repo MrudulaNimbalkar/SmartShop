@@ -1,0 +1,6 @@
+{
+  "name": "DukaanSathi POS",
+  "description": "All-in-one shop billing, barcode scanning, loose weight items, expiry alerts, exact-amount UPI QR, WhatsApp PDF bills, and stock camera log for Grocery, Medical, Hardware, Stationery, and retail shops.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

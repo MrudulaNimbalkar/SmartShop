@@ -1,0 +1,133 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Cormorant Garamond', 'Noto Sans Devanagari', Georgia, serif;
+    --font-sans: 'Inter', 'Noto Sans Devanagari', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', 'Noto Sans Devanagari', monospace;
+
+    /* Variation 3 — Quiet Luxury Editorial Atelier Palette */
+    --bg: #FAF6EE;
+    --bg-card: #FFFFFF;
+    --forest: #0F3D2E;
+    --forest-light: #164E3B;
+    --forest-surface: #E8EFEA;
+    --gold: #C9A24B;
+    --gold-soft: #F4EEDF;
+    --terracotta: #D9694A;
+    --terracotta-soft: #FBF0ED;
+    --ink: #1E1E1E;
+    --ink-muted: #6B726F;
+    --ink-subtle: #98A19D;
+    --line: rgba(15, 61, 46, 0.12);
+    --line-gold: rgba(201, 162, 75, 0.35);
+    --shadow-soft: 0 14px 34px rgba(15, 61, 46, 0.06), 0 2px 8px rgba(15, 61, 46, 0.03);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg);
+    background-image: radial-gradient(rgba(15, 61, 46, 0.045) 0.7px, transparent 0.7px);
+    background-size: 24px 24px;
+    color: var(--ink);
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    line-height: 1.45;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.atelier-card {
+  background-color: #FFFFFF;
+  border: 1px solid rgba(15, 61, 46, 0.12);
+  box-shadow: 0 14px 34px rgba(15, 61, 46, 0.06), 0 2px 8px rgba(15, 61, 46, 0.03);
+}
+
+@keyframes checkout-success-pop {
+  0% {
+    transform: scale(0.95);
+  }
+  45% {
+    transform: scale(1.025);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes check-badge-pop {
+  0% {
+    transform: scale(0.45);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.16);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes check-stroke-draw {
+  0% {
+    stroke-dashoffset: 28;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes checkout-label-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-checkout-pop {
+  animation: checkout-success-pop 340ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-check-badge {
+  animation: check-badge-pop 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-check-stroke {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 28;
+  animation: check-stroke-draw 300ms cubic-bezier(0.16, 1, 0.3, 1) 80ms forwards;
+}
+
+.animate-checkout-label {
+  animation: checkout-label-rise 220ms cubic-bezier(0.16, 1, 0.3, 1) 60ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
