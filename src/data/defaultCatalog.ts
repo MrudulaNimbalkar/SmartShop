@@ -6,12 +6,12 @@ function daysFromNow(days: number): string {
   return d.toISOString().split('T')[0];
 }
 
-const IMG_TOOR_DAL = '/src/assets/images/prod_toor_dal_1797078291043.jpg';
-const IMG_BASMATI_RICE = '/src/assets/images/prod_basmati_rice_1797078291085.jpg';
-const IMG_SUGAR_WHEAT = '/src/assets/images/prod_sugar_wheat_1797078292621.jpg';
-const IMG_PACKAGED_SNACKS = '/src/assets/images/prod_packaged_snacks_1797078292258.jpg';
-const IMG_DAIRY_STAPLES = '/src/assets/images/prod_dairy_staples_1797078292451.jpg';
-const IMG_MEDICAL_ITEMS = '/src/assets/images/prod_medical_items_1797078292191.jpg';
+const IMG_TOOR_DAL = './src/assets/images/prod_toor_dal_1797078291043.jpg';
+const IMG_BASMATI_RICE = './src/assets/images/prod_basmati_rice_1797078291085.jpg';
+const IMG_SUGAR_WHEAT = './src/assets/images/prod_sugar_wheat_1797078292621.jpg';
+const IMG_PACKAGED_SNACKS = './src/assets/images/prod_packaged_snacks_1797078292258.jpg';
+const IMG_DAIRY_STAPLES = './src/assets/images/prod_dairy_staples_1797078292451.jpg';
+const IMG_MEDICAL_ITEMS = './src/assets/images/prod_medical_items_1797078292191.jpg';
 
 export function getStarterCatalog(category: ShopCategory): Product[] {
   const now = new Date().toISOString();

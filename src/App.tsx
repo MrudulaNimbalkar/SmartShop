@@ -312,8 +312,13 @@ export default function App() {
         return;
       }
 
-      await hydrateSignedInUser(user.uid, user.email || '');
-      setAuthReady(true);
+      try {
+        await hydrateSignedInUser(user.uid, user.email || '');
+      } catch (err) {
+        console.error('Failed to hydrate user profile:', err);
+      } finally {
+        setAuthReady(true);
+      }
     });
     return unsubscribe;
   }, []);
