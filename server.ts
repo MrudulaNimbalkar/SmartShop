@@ -662,6 +662,24 @@ async function startServer() {
   );
 
   if (process.env.NODE_ENV !== 'production') {
+    app.get('/@vite-plugin-pwa/pwa-entry-point-loaded', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('application/javascript').send('export default function registerDevSW() {}\n');
+    });
+    app.get('/registerSW.js', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('application/javascript').send('// disabled in dev\n');
+    });
+    app.get(['/sw.js', '/dev-sw.js'], (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res
+        .type('application/javascript')
+        .send(
+          'self.addEventListener("install", () => self.skipWaiting());\n' +
+            'self.addEventListener("activate", async () => { await self.registration.unregister(); });\n'
+        );
+    });
+
     const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({
       server: {
