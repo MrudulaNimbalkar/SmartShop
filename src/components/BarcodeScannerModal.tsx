@@ -25,6 +25,11 @@ import {
 } from '../utils/billing';
 import {loadHtml5QrcodeFromCdn} from '../utils/html5QrcodeCdn';
 import {
+  hasNativeAndroidScanner,
+  registerNativeScannerListener,
+  triggerNativeAndroidScan,
+} from '../utils/androidScannerBridge';
+import {
   playStockExpiryAlertChime,
   readScanChimeEnabled,
   saveScanChimeEnabled,
@@ -85,6 +90,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const activeLookupCodeRef = useRef<string>('');
   const productsRef = useRef<Product[]>(products);
   productsRef.current = products;
+  const nativeScannerAvailable = useMemo(() => hasNativeAndroidScanner(), []);
+  const nativeAutoTriggeredRef = useRef(false);
 
   const [cameraError, setCameraError] = useState<string>('');
   const [cameraReady, setCameraReady] = useState(false);
@@ -308,9 +315,32 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     [lang, mode, onAddExistingToCart, onClose, onSelectForStock, stopScannerCleanly]
   );
 
+  // Route window.onNativeScan / onNativeScanError to this modal while open
+  useEffect(() => {
+    return registerNativeScannerListener({
+      onScan: (code) => {
+        unlockAudioContext();
+        void handleDetectedBarcode(code, false);
+      },
+      onError: (msg) => {
+        setCameraError(msg || 'Scanner could not start');
+      },
+      onOpen: () => {
+        triggerNativeAndroidScan();
+      },
+    });
+  }, [handleDetectedBarcode]);
+
   // Start / Restart live back camera whenever scanner region is visible (!pendingNewCode)
   useEffect(() => {
     if (pendingNewCode) return;
+    if (nativeScannerAvailable) {
+      if (!nativeAutoTriggeredRef.current) {
+        nativeAutoTriggeredRef.current = true;
+        triggerNativeAndroidScan();
+      }
+      return;
+    }
     let mounted = true;
 
     const startCamera = async () => {
@@ -406,7 +436,14 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       mounted = false;
       stopChainRef.current = stopScannerCleanly();
     };
-  }, [activeCameraId, cameraSession, handleDetectedBarcode, pendingNewCode, stopScannerCleanly]);
+  }, [
+    activeCameraId,
+    cameraSession,
+    handleDetectedBarcode,
+    nativeScannerAvailable,
+    pendingNewCode,
+    stopScannerCleanly,
+  ]);
 
   const handleScanFromPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -618,50 +655,93 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
           {!pendingNewCode && (
             <>
-              <div className="relative rounded-[14px] overflow-hidden bg-[#0F3D2E] border border-[#0F3D2E]/20 min-h-[240px]">
-                <div id={scannerRegionId} className="w-full min-h-[240px]" />
-
-                {cameraReady && (
-                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-4">
-                    <div className="w-[82%] max-w-[300px] h-[126px] rounded-[12px] border-2 border-[#C9A24B] shadow-[0_0_0_9999px_rgba(10,30,22,0.28)] relative flex items-center justify-center">
-                      <div className="w-[92%] h-[2px] bg-[#D9694A] shadow-[0_0_10px_#D9694A]" />
+              {nativeScannerAvailable ? (
+                <div className="rounded-[14px] border border-[#C9A24B]/60 bg-[#FAF6EE] p-5 text-center space-y-3">
+                  <div className="w-12 h-12 mx-auto rounded-[12px] bg-[#0F3D2E] text-[#C9A24B] flex items-center justify-center">
+                    <ScanLine className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-sm font-semibold text-[#0F3D2E]">
+                      Android ML Kit Barcode Scanner Ready
                     </div>
+                    <p className="text-xs text-[#6B726F]">
+                      Uses Google Play Services fast auto-zoom scanner, or scan from photo / type below.
+                    </p>
                   </div>
-                )}
-
-                {!cameraReady && !cameraError && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm font-mono-num text-[#F4EEDF] bg-[#0F3D2E]">
-                    <Loader2 className="w-5 h-5 animate-spin text-[#C9A24B]" />
-                    <span>Starting back camera...</span>
-                  </div>
-                )}
-
-                <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5 z-10">
-                  {cameras.length > 1 && (
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={handleSwitchCamera}
-                      className="min-h-[34px] px-2.5 rounded-[8px] bg-[#0F3D2E]/85 backdrop-blur-sm border border-[#C9A24B]/50 text-white text-[11px] font-mono-num font-semibold inline-flex items-center gap-1 hover:bg-[#0F3D2E]"
+                      onClick={() => {
+                        unlockAudioContext();
+                        setCameraError('');
+                        triggerNativeAndroidScan();
+                      }}
+                      className="min-h-[44px] px-5 rounded-[10px] bg-[#0F3D2E] hover:bg-[#164E3B] text-white text-xs font-mono-num font-semibold uppercase tracking-[0.04em] inline-flex items-center gap-2 transition"
                     >
-                      <RefreshCw className="w-3.5 h-3.5 text-[#C9A24B]" />
-                      <span>Flip</span>
+                      <Camera className="w-4 h-4 text-[#C9A24B]" />
+                      <span>Scan Barcode</span>
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={photoScanLoading}
-                    onClick={() => scanFileInputRef.current?.click()}
-                    className="min-h-[34px] px-2.5 rounded-[8px] bg-[#0F3D2E]/85 backdrop-blur-sm border border-[#C9A24B]/50 text-white text-[11px] font-mono-num font-semibold inline-flex items-center gap-1 hover:bg-[#0F3D2E] disabled:opacity-60"
-                  >
-                    {photoScanLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C9A24B]" />
-                    ) : (
-                      <ScanLine className="w-3.5 h-3.5 text-[#C9A24B]" />
-                    )}
-                    <span>Scan Photo</span>
-                  </button>
+                    <button
+                      type="button"
+                      disabled={photoScanLoading}
+                      onClick={() => scanFileInputRef.current?.click()}
+                      className="min-h-[44px] px-4 rounded-[10px] border border-[#0F3D2E]/15 bg-white hover:bg-[#F4EEDF] text-[#0F3D2E] text-xs font-mono-num font-semibold uppercase inline-flex items-center gap-1.5 disabled:opacity-60 transition"
+                    >
+                      {photoScanLoading ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-[#C9A24B]" />
+                      ) : (
+                        <ScanLine className="w-4 h-4 text-[#0F3D2E]" />
+                      )}
+                      <span>Photo</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="relative rounded-[14px] overflow-hidden bg-[#0F3D2E] border border-[#0F3D2E]/20 min-h-[240px]">
+                  <div id={scannerRegionId} className="w-full min-h-[240px]" />
+
+                  {cameraReady && (
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-4">
+                      <div className="w-[82%] max-w-[300px] h-[126px] rounded-[12px] border-2 border-[#C9A24B] shadow-[0_0_0_9999px_rgba(10,30,22,0.28)] relative flex items-center justify-center">
+                        <div className="w-[92%] h-[2px] bg-[#D9694A] shadow-[0_0_10px_#D9694A]" />
+                      </div>
+                    </div>
+                  )}
+
+                  {!cameraReady && !cameraError && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm font-mono-num text-[#F4EEDF] bg-[#0F3D2E]">
+                      <Loader2 className="w-5 h-5 animate-spin text-[#C9A24B]" />
+                      <span>Starting back camera...</span>
+                    </div>
+                  )}
+
+                  <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5 z-10">
+                    {cameras.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleSwitchCamera}
+                        className="min-h-[34px] px-2.5 rounded-[8px] bg-[#0F3D2E]/85 backdrop-blur-sm border border-[#C9A24B]/50 text-white text-[11px] font-mono-num font-semibold inline-flex items-center gap-1 hover:bg-[#0F3D2E]"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5 text-[#C9A24B]" />
+                        <span>Flip</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={photoScanLoading}
+                      onClick={() => scanFileInputRef.current?.click()}
+                      className="min-h-[34px] px-2.5 rounded-[8px] bg-[#0F3D2E]/85 backdrop-blur-sm border border-[#C9A24B]/50 text-white text-[11px] font-mono-num font-semibold inline-flex items-center gap-1 hover:bg-[#0F3D2E] disabled:opacity-60"
+                    >
+                      {photoScanLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C9A24B]" />
+                      ) : (
+                        <ScanLine className="w-3.5 h-3.5 text-[#C9A24B]" />
+                      )}
+                      <span>Scan Photo</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {cameraError ? (
                 <div className="flex items-start justify-between gap-2.5 p-3.5 rounded-[12px] bg-[#FBF0ED] border border-[#D9694A]/35 text-xs sm:text-sm font-semibold text-[#D9694A]">
@@ -671,7 +751,14 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setCameraSession((s) => s + 1)}
+                    onClick={() => {
+                      if (nativeScannerAvailable) {
+                        setCameraError('');
+                        triggerNativeAndroidScan();
+                      } else {
+                        setCameraSession((s) => s + 1);
+                      }
+                    }}
                     className="px-2.5 py-1 rounded-[8px] bg-white border border-[#0F3D2E]/15 text-xs font-mono-num font-semibold text-[#0F3D2E] shrink-0"
                   >
                     Retry
@@ -679,7 +766,9 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                 </div>
               ) : (
                 <p className="text-xs text-center text-[#6B726F]">
-                  {t(lang, 'scannerHint')} · Continuous scan (1.5s duplicate guard)
+                  {nativeScannerAvailable
+                    ? 'Google ML Kit scanner active'
+                    : `${t(lang, 'scannerHint')} · Continuous scan (1.5s duplicate guard)`}
                 </p>
               )}
 

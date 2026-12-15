@@ -31,6 +31,11 @@ import {
 } from '../types';
 import {requestAiVoiceCartParse} from '../utils/aiPricing';
 import {
+  hasNativeAndroidScanner,
+  registerNativeScannerListener,
+  triggerNativeAndroidScan,
+} from '../utils/androidScannerBridge';
+import {
   chimeForProductBatch,
   triggerInventoryAlertChime,
   triggerScanFeedback,
@@ -107,7 +112,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [barcodeInput, setBarcodeInput] = useState('');
   const [barcodeNotice, setBarcodeNotice] = useState<{
-    kind: 'success' | 'info';
+    kind: 'success' | 'info' | 'error';
     text: string;
   } | null>(null);
   const [unknownBarcodeForm, setUnknownBarcodeForm] = useState<{
@@ -123,6 +128,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
   const unknownPriceInputRef = useRef<HTMLInputElement | null>(null);
   const unknownLookupCodeRef = useRef<string>('');
   const unknownNameEditedRef = useRef(false);
+  const handleBarcodeGunSubmitRef = useRef<(rawCode: string) => Promise<void>>(async () => {});
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [discount, setDiscount] = useState<DiscountConfig>({type: 'flat', value: 0});
@@ -306,6 +312,26 @@ export const BillingView: React.FC<BillingViewProps> = ({
       }
     }
   };
+
+  handleBarcodeGunSubmitRef.current = handleBarcodeGunSubmit;
+
+  useEffect(() => {
+    return registerNativeScannerListener({
+      onScan: (code) => {
+        void handleBarcodeGunSubmitRef.current(code);
+      },
+      onError: (msg) => {
+        setBarcodeNotice({
+          kind: 'error',
+          text: msg || 'Scanner could not start',
+        });
+      },
+      onOpen: () => {
+        unlockAudioContext();
+        setShowScanner(true);
+      },
+    });
+  }, []);
 
   const handleSaveUnknownBarcodeItem = (e: React.FormEvent) => {
     e.preventDefault();
@@ -871,6 +897,10 @@ export const BillingView: React.FC<BillingViewProps> = ({
             type="button"
             onClick={() => {
               unlockAudioContext();
+              if (hasNativeAndroidScanner()) {
+                triggerNativeAndroidScan();
+                return;
+              }
               setShowScanner(true);
             }}
             className="min-h-[48px] px-5 rounded-[10px] bg-[#0F3D2E] text-white font-mono-num font-semibold text-xs uppercase tracking-[0.05em] shadow-[0_6px_16px_rgba(15,61,46,0.16)] inline-flex items-center justify-center gap-2 hover:bg-[#164E3B] active:scale-[0.98] transition shrink-0 whitespace-nowrap"
@@ -916,21 +946,38 @@ export const BillingView: React.FC<BillingViewProps> = ({
             className={`flex items-center justify-between gap-2 px-3.5 py-2 rounded-[10px] border text-xs font-mono-num font-semibold ${
               barcodeNotice.kind === 'success'
                 ? 'border-[#0F3D2E]/20 bg-[#E8EFEA] text-[#0F3D2E]'
+                : barcodeNotice.kind === 'error'
+                ? 'border-[#D9694A]/35 bg-[#FBF0ED] text-[#D9694A]'
                 : 'border-[#C9A24B]/50 bg-[#F4EEDF] text-[#0F3D2E]'
             }`}
           >
             <div className="flex items-center gap-2 min-w-0">
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              {barcodeNotice.kind === 'error' ? (
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              )}
               <span className="truncate">{barcodeNotice.text}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => setBarcodeNotice(null)}
-              aria-label="Dismiss barcode notice"
-              className="text-[#0F3D2E] hover:text-[#D9694A] shrink-0"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {barcodeNotice.kind === 'error' && (
+                <button
+                  type="button"
+                  onClick={() => setShowScanner(true)}
+                  className="px-2 py-0.5 rounded-[6px] border border-[#0F3D2E]/20 bg-white text-[11px] text-[#0F3D2E] hover:bg-[#FAF6EE]"
+                >
+                  Photo / Manual
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setBarcodeNotice(null)}
+                aria-label="Dismiss barcode notice"
+                className="text-current hover:opacity-70 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
 

@@ -29,10 +29,21 @@
       rel="stylesheet"
     />
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+    <script>
+      window.__pendingNativeScans = window.__pendingNativeScans || [];
+      window.onNativeScan = window.onNativeScan || function (code) {
+        if (code) window.__pendingNativeScans.push(String(code));
+      };
+      window.onNativeScanError = window.onNativeScanError || function () {};
+      window.openScan = window.openScan || function () {
+        if (window.AndroidScanner && typeof window.AndroidScanner.scan === 'function') {
+          window.AndroidScanner.scan();
+        }
+      };
+    </script>
   </head>
   <body class="bg-[#FAF6EE] text-[#1E1E1E] antialiased selection:bg-[#C9A24B] selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-
