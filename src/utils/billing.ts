@@ -36,6 +36,22 @@ export function getStockStatus(product: Product): 'out' | 'low' | 'ok' {
   return 'ok';
 }
 
+export function findProductByBarcode(products: Product[], rawCode: string): Product | undefined {
+  const code = rawCode.trim();
+  if (!code) return undefined;
+  const lower = code.toLowerCase();
+  const direct = products.find((p) => (p.barcode || '').trim().toLowerCase() === lower);
+  if (direct) return direct;
+
+  if (/^\d{12,13}$/.test(code)) {
+    const alt = code.length === 12 ? `0${code}` : code.startsWith('0') ? code.slice(1) : '';
+    if (alt) {
+      return products.find((p) => (p.barcode || '').trim() === alt);
+    }
+  }
+  return undefined;
+}
+
 export function buildUpiUri(params: {
   upiId: string;
   shopName: string;

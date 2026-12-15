@@ -30,7 +30,9 @@ import {
   requestAiInvoiceScan,
   requestAiSellingPrice,
 } from '../utils/aiPricing';
-import {formatINR, getExpiryStatus, getStockStatus} from '../utils/billing';
+import {formatINR, getExpiryStatus, getLocalDateKey, getStockStatus} from '../utils/billing';
+import {encodeBarcode} from '../utils/barcodeStickers';
+import {BarcodeScannerModal} from './BarcodeScannerModal';
 import {BarcodeStickerModal} from './BarcodeStickerModal';
 import {VoiceMicButton} from './VoiceMicButton';
 
@@ -39,6 +41,7 @@ interface StockInventoryViewProps {
   category: ShopCategory;
   shopName?: string;
   products: Product[];
+  stockLogs?: StockInLog[];
   onSaveProduct: (product: Product) => void;
   onDeleteProduct: (productId: string) => void;
   onLogStockIn: (log: StockInLog, newProducts?: Product[]) => void;
@@ -49,6 +52,7 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
   category,
   shopName = 'SmartShop',
   products,
+  stockLogs = [],
   onSaveProduct,
   onDeleteProduct,
   onLogStockIn,
@@ -58,6 +62,9 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
   const [search, setSearch] = useState('');
   const [showStickerModal, setShowStickerModal] = useState(false);
   const [stickerInitialProductId, setStickerInitialProductId] = useState<string | null>(null);
+  const [stockSuccessNotice, setStockSuccessNotice] = useState('');
+  const [stockLogsRange, setStockLogsRange] = useState<'today' | 'all'>('today');
+  const [scannerTarget, setScannerTarget] = useState<'product-form' | 'stock-in' | null>(null);
 
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [showProductModal, setShowProductModal] = useState(false);
@@ -86,6 +93,7 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
   const [stockSellingPrice, setStockSellingPrice] = useState('');
   const [stockAiLoading, setStockAiLoading] = useState(false);
   const [stockAiError, setStockAiError] = useState('');
+  const [stockFormError, setStockFormError] = useState('');
   const [stockAiResult, setStockAiResult] = useState<AiPriceSuggestion | null>(null);
   const [invoiceScanLoading, setInvoiceScanLoading] = useState(false);
   const [invoiceScanMsg, setInvoiceScanMsg] = useState('');
@@ -128,6 +136,32 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
     () => products.filter((p) => !p.barcode?.trim()).length,
     [products]
   );
+
+  const todayKey = getLocalDateKey();
+  const todayStockStats = useMemo(() => {
+    const todaysLogs = stockLogs.filter((l) => getLocalDateKey(l.createdAt) === todayKey);
+    const totalUnits = todaysLogs.reduce(
+      (sum, l) => sum + l.items.reduce((acc, i) => acc + (Number(i.addedQty) || 0), 0),
+      0
+    );
+    const totalItems = todaysLogs.reduce((sum, l) => sum + l.items.length, 0);
+    return {
+      todaysLogs,
+      totalUnits: Number(totalUnits.toFixed(2)),
+      totalItems,
+      deliveryCount: todaysLogs.length,
+    };
+  }, [stockLogs, todayKey]);
+
+  const visibleStockLogs = useMemo(
+    () => (stockLogsRange === 'today' ? todayStockStats.todaysLogs : stockLogs.slice(0, 20)),
+    [stockLogsRange, todayStockStats.todaysLogs, stockLogs]
+  );
+
+  const formEncodedBarcode = useMemo(() => {
+    const trimmed = formBarcode.trim();
+    return trimmed ? encodeBarcode(trimmed) : null;
+  }, [formBarcode]);
 
   const displayedProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -354,7 +388,11 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
 
   const handleAddPendingEntry = () => {
     const entry = buildStockEntryFromSelection();
-    if (!entry) return;
+    if (!entry) {
+      setStockFormError('Select a product and enter quantity > 0.');
+      return;
+    }
+    setStockFormError('');
 
     setPendingEntries((prev) => {
       const existingIdx = prev.findIndex((x) => x.productId === entry.productId);
@@ -362,7 +400,7 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
         const copy = [...prev];
         copy[existingIdx] = {
           ...copy[existingIdx],
-          addedQty: copy[existingIdx].addedQty + entry.addedQty,
+          addedQty: Number((copy[existingIdx].addedQty + entry.addedQty).toFixed(3)),
           costPrice: entry.costPrice ?? copy[existingIdx].costPrice,
           sellingPrice: entry.sellingPrice ?? copy[existingIdx].sellingPrice,
         };
@@ -370,6 +408,7 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
       }
       return [...prev, entry];
     });
+    setAddedQty('');
   };
 
   const handleScanWholesaleBill = async () => {
@@ -467,6 +506,8 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
         }
         return merged;
       });
+      setAddedQty('');
+      setStockFormError('');
       setInvoiceScanMsg(
         `Scanned ${extractedEntries.length} item(s) from bill! Verify quantities & prices below before saving.`
       );
@@ -491,17 +532,30 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
   };
 
   const handleConfirmStockIn = () => {
-    let itemsToSave = pendingEntries.filter((x) => x.addedQty > 0);
-    if (itemsToSave.length === 0) {
-      const single = buildStockEntryFromSelection();
-      if (single) {
-        itemsToSave = [single];
+    const merged = [...pendingEntries.filter((x) => x.addedQty > 0)];
+    const activeSelection = buildStockEntryFromSelection();
+    if (activeSelection) {
+      const idx = merged.findIndex((x) => x.productId === activeSelection.productId);
+      if (idx > -1) {
+        merged[idx] = {
+          ...merged[idx],
+          addedQty: Number((merged[idx].addedQty + activeSelection.addedQty).toFixed(3)),
+          costPrice: activeSelection.costPrice ?? merged[idx].costPrice,
+          sellingPrice: activeSelection.sellingPrice ?? merged[idx].sellingPrice,
+        };
+      } else {
+        merged.push(activeSelection);
       }
     }
-    if (itemsToSave.length === 0) return;
 
+    if (merged.length === 0) {
+      setStockFormError('Select a product and enter incoming stock quantity (> 0).');
+      return;
+    }
+
+    setStockFormError('');
     const newProductsToCreate: Product[] = [];
-    for (const entry of itemsToSave) {
+    for (const entry of merged) {
       const draft = scannedDraftProducts[entry.productId];
       if (draft) {
         newProductsToCreate.push({
@@ -514,12 +568,16 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
       }
     }
 
+    const totalAddedUnits = Number(
+      merged.reduce((s, item) => s + (Number(item.addedQty) || 0), 0).toFixed(2)
+    );
+
     const log: StockInLog = {
       id: `stk-${Date.now()}`,
       createdAt: new Date().toISOString(),
       supplierNote: supplierNote.trim() || 'Stock delivery',
       photoDataUrl: stockPhoto || undefined,
-      items: itemsToSave,
+      items: merged,
     };
     onLogStockIn(log, newProductsToCreate);
     setShowStockInModal(false);
@@ -530,20 +588,49 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
     setInvoiceScanMsg('');
     setStockAiResult(null);
     setStockAiError('');
+    setStockFormError('');
+    setAddedQty('10');
+    setStockLogsRange('today');
+    setStockSuccessNotice(
+      `Today's stock updated: +${totalAddedUnits} units across ${merged.length} item${merged.length > 1 ? 's' : ''}.`
+    );
+    setTimeout(() => setStockSuccessNotice(''), 5500);
   };
 
   return (
     <div className="space-y-6 pb-20 lg:pb-8">
+      {stockSuccessNotice && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 px-4 py-3 rounded-[12px] bg-[#E8EFEA] border border-[#0F3D2E]/25 text-xs sm:text-sm font-semibold text-[#0F3D2E]"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-[#0F3D2E] shrink-0" />
+            <span className="truncate">{stockSuccessNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStockSuccessNotice('')}
+            aria-label="Dismiss stock notice"
+            className="p-1 text-[#0F3D2E]/70 hover:text-[#0F3D2E]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2.5">
           <button
             type="button"
             onClick={() => {
               setSelectedProdId(products[0]?.id || '');
+              setAddedQty('10');
               setPendingEntries([]);
               setScannedDraftProducts({});
               setInvoiceScanMsg('');
               setStockAiError('');
+              setStockFormError('');
               setShowStockInModal(true);
             }}
             className="min-h-[48px] px-5 rounded-[10px] bg-[#0F3D2E] hover:bg-[#164E3B] text-white text-xs font-mono-num font-semibold uppercase tracking-[0.05em] shadow-[0_6px_16px_rgba(15,61,46,0.18)] inline-flex items-center gap-2 transition whitespace-nowrap"
@@ -591,6 +678,137 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
           <VoiceMicButton lang={lang} onTranscript={(txt) => setSearch(txt)} />
         </div>
       </div>
+
+      {/* Today's Incoming Stock Summary & Arrivals */}
+      <section className="bg-white rounded-[20px] border border-[#0F3D2E]/12 shadow-[0_14px_34px_rgba(15,61,46,0.06),0_2px_8px_rgba(15,61,46,0.03)] overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#0F3D2E]/12 bg-[#FAF6EE] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <PackagePlus className="w-4 h-4 text-[#0F3D2E]" />
+            <h2 className="font-display font-bold text-xl text-[#0F3D2E]">
+              {t(lang, 'todayStockInTitle')}
+            </h2>
+            <span className="px-2.5 py-0.5 rounded-full bg-[#0F3D2E] text-[#C9A24B] text-xs font-mono-num font-bold tabular-nums">
+              +{todayStockStats.totalUnits} ({todayStockStats.totalItems} {t(lang, 'itemsCount')})
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="inline-flex items-center gap-1 p-1 bg-white rounded-[10px] border border-[#0F3D2E]/15">
+              {[
+                {id: 'today' as const, label: `Today (${todayStockStats.deliveryCount})`},
+                {id: 'all' as const, label: `All (${stockLogs.length})`},
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStockLogsRange(tab.id)}
+                  className={`min-h-[34px] px-3 rounded-[8px] text-[11px] font-mono-num font-semibold uppercase transition whitespace-nowrap ${
+                    stockLogsRange === tab.id
+                      ? 'bg-[#0F3D2E] text-white'
+                      : 'text-[#6B726F] hover:text-[#0F3D2E]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedProdId(products[0]?.id || '');
+                setAddedQty('10');
+                setPendingEntries([]);
+                setScannedDraftProducts({});
+                setInvoiceScanMsg('');
+                setStockAiError('');
+                setStockFormError('');
+                setShowStockInModal(true);
+              }}
+              className="min-h-[38px] px-3.5 rounded-[10px] border border-[#C9A24B] bg-[#F4EEDF] text-[#0F3D2E] text-xs font-mono-num font-semibold uppercase inline-flex items-center gap-1.5 hover:bg-[#eae0c9] transition whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Stock</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="p-4 sm:p-5">
+          {visibleStockLogs.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-dashed border-[#0F3D2E]/20 bg-[#FAF6EE]/60 px-4 py-3.5 text-sm text-[#6B726F]">
+              <span>
+                {stockLogsRange === 'today'
+                  ? t(lang, 'noStockInToday')
+                  : 'No incoming stock records yet.'}
+              </span>
+              <span className="text-xs font-mono-num font-semibold text-[#0F3D2E]">
+                {t(lang, 'todayStockUnitsLabel')}: +{todayStockStats.totalUnits}
+              </span>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#0F3D2E]/10 rounded-[14px] border border-[#0F3D2E]/12 overflow-hidden">
+              {visibleStockLogs.map((log) => {
+                const logUnits = Number(
+                  log.items.reduce((s, item) => s + (Number(item.addedQty) || 0), 0).toFixed(2)
+                );
+                return (
+                  <div
+                    key={log.id}
+                    className="px-4 py-3 flex items-start justify-between gap-3 bg-white hover:bg-[#FAF6EE]/50 transition"
+                  >
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      {log.photoDataUrl ? (
+                        <img
+                          src={log.photoDataUrl}
+                          alt={log.supplierNote}
+                          className="w-11 h-11 rounded-[8px] object-cover border border-[#0F3D2E]/15 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-[8px] border border-[#C9A24B]/40 bg-[#F4EEDF] flex items-center justify-center text-[#0F3D2E] shrink-0">
+                          <PackagePlus className="w-4 h-4" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-[#1E1E1E] truncate">
+                            {log.supplierNote || 'Stock delivery'}
+                          </span>
+                          <span className="text-[11px] font-mono-num text-[#6B726F]">
+                            {new Date(log.createdAt).toLocaleString('en-IN', {
+                              day: '2-digit',
+                              month: 'short',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                        <div className="text-xs font-mono-num text-[#0F3D2E] font-medium flex flex-wrap gap-x-2 gap-y-0.5">
+                          {log.items.map((item, idx) => (
+                            <span key={`${log.id}-${item.productId}-${idx}`}>
+                              {item.productName}:{' '}
+                              <strong className="text-[#D9694A]">
+                                +{item.addedQty} {item.unit}
+                              </strong>
+                              {item.sellingPrice !== undefined
+                                ? ` (₹${Number(item.sellingPrice).toFixed(0)})`
+                                : ''}
+                              {idx < log.items.length - 1 ? ' ·' : ''}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <span className="px-2.5 py-1 rounded-full bg-[#E8EFEA] text-[#0F3D2E] font-mono-num text-xs font-bold tabular-nums shrink-0">
+                      +{logUnits}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
 
       {/* Expiry & Low-Stock Reminders */}
       <section className="bg-white rounded-[20px] border border-[#0F3D2E]/12 shadow-[0_14px_34px_rgba(15,61,46,0.06),0_2px_8px_rgba(15,61,46,0.03)] p-5 space-y-3">
@@ -795,20 +1013,26 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {!item.barcode?.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStickerInitialProductId(item.id);
-                        setShowStickerModal(true);
-                      }}
-                      title="Generate & print barcode sticker"
-                      aria-label="Generate barcode sticker"
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-[10px] border border-[#C9A24B] bg-[#F4EEDF] text-[#0F3D2E] hover:bg-[#eae0c9] transition"
-                    >
-                      <Barcode className="w-4 h-4" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStickerInitialProductId(item.id);
+                      setShowStickerModal(true);
+                    }}
+                    title={
+                      item.barcode?.trim()
+                        ? `View / print barcode (#${item.barcode})`
+                        : 'Generate & print barcode sticker'
+                    }
+                    aria-label="Barcode sticker"
+                    className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-[10px] border transition ${
+                      item.barcode?.trim()
+                        ? 'border-[#0F3D2E]/15 bg-[#FAF6EE] text-[#0F3D2E] hover:bg-[#F4EEDF]'
+                        : 'border-[#C9A24B] bg-[#F4EEDF] text-[#0F3D2E] hover:bg-[#eae0c9]'
+                    }`}
+                  >
+                    <Barcode className="w-4 h-4" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => openEditProduct(item)}
@@ -932,33 +1156,47 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
               </div>
 
               <div className="p-4 rounded-[14px] bg-[#FAF6EE] border border-[#0F3D2E]/12 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-mono-num font-semibold uppercase tracking-[0.08em] text-[#6B726F]">
+                    {t(lang, 'selectProduct')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setScannerTarget('stock-in')}
+                    className="min-h-[34px] px-3 rounded-[8px] border border-[#C9A24B] bg-white text-[#0F3D2E] text-[11px] font-mono-num font-semibold uppercase inline-flex items-center gap-1.5 hover:bg-[#F4EEDF] transition"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#0F3D2E]" />
+                    <span>{t(lang, 'scanBarcode')}</span>
+                  </button>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-mono-num font-semibold uppercase tracking-[0.08em] text-[#6B726F] mb-1">
-                      {t(lang, 'selectProduct')}
-                    </label>
                     <select
+                      aria-label={t(lang, 'selectProduct')}
                       value={selectedProdId}
                       onChange={(e) => setSelectedProdId(e.target.value)}
                       className="w-full min-h-[44px] px-3 rounded-[10px] border border-[#0F3D2E]/15 bg-white text-sm font-medium text-[#1E1E1E]"
                     >
                       {products.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {lang === 'mr' && p.nameMr ? p.nameMr : p.name} ({p.unit})
+                          {lang === 'mr' && p.nameMr ? p.nameMr : p.name} ({p.unit} · Stock {p.stockQty})
                         </option>
                       ))}
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-mono-num font-semibold uppercase tracking-[0.08em] text-[#6B726F] mb-1">
-                      {t(lang, 'qtyAdded')}
-                    </label>
                     <input
                       type="number"
                       min="0.1"
                       step="any"
                       value={addedQty}
-                      onChange={(e) => setAddedQty(e.target.value)}
+                      onChange={(e) => {
+                        setAddedQty(e.target.value);
+                        setStockFormError('');
+                      }}
+                      placeholder={t(lang, 'qtyAdded')}
+                      aria-label={t(lang, 'qtyAdded')}
                       className="w-full min-h-[44px] px-3 rounded-[10px] border border-[#0F3D2E]/15 bg-white font-mono-num text-sm text-[#1E1E1E]"
                     />
                   </div>
@@ -1163,7 +1401,12 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
               </div>
             </div>
 
-            <div className="p-4 border-t border-[#0F3D2E]/12 bg-[#FAF6EE]">
+            <div className="p-4 border-t border-[#0F3D2E]/12 bg-[#FAF6EE] space-y-2.5">
+              {stockFormError && (
+                <div className="text-xs font-mono-num font-semibold text-[#D9694A] bg-[#FBF0ED] border border-[#D9694A]/35 rounded-[8px] px-3 py-2">
+                  {stockFormError}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={handleConfirmStockIn}
@@ -1417,12 +1660,24 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
                   <label className="block text-[11px] font-mono-num font-semibold uppercase tracking-[0.08em] text-[#6B726F] mb-1">
                     Barcode (Optional)
                   </label>
-                  <input
-                    type="text"
-                    value={formBarcode}
-                    onChange={(e) => setFormBarcode(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 rounded-[10px] border border-[#0F3D2E]/15 font-mono-num text-sm text-[#1E1E1E] focus:outline-none focus:border-[#0F3D2E]"
-                  />
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={formBarcode}
+                      onChange={(e) => setFormBarcode(e.target.value)}
+                      placeholder="Scan or type"
+                      className="flex-1 min-w-0 min-h-[44px] px-3 rounded-[10px] border border-[#0F3D2E]/15 font-mono-num text-sm text-[#1E1E1E] focus:outline-none focus:border-[#0F3D2E]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setScannerTarget('product-form')}
+                      title="Scan product barcode with camera"
+                      aria-label="Scan barcode"
+                      className="min-h-[44px] min-w-[44px] px-2.5 rounded-[10px] border border-[#C9A24B] bg-[#F4EEDF] text-[#0F3D2E] flex items-center justify-center hover:bg-[#eae0c9] transition shrink-0"
+                    >
+                      <Camera className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-[11px] font-mono-num font-semibold uppercase tracking-[0.08em] text-[#6B726F] mb-1">
@@ -1449,6 +1704,32 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
                 </div>
               </div>
 
+              {formEncodedBarcode && (
+                <div className="p-3 rounded-[12px] border border-[#0F3D2E]/15 bg-[#FAF6EE] flex flex-col items-center">
+                  <svg
+                    viewBox={`0 0 ${formEncodedBarcode.totalModules + 12} 36`}
+                    className="w-48 h-9 block"
+                    preserveAspectRatio="none"
+                    shapeRendering="crispEdges"
+                    aria-label={`Barcode ${formEncodedBarcode.code}`}
+                  >
+                    {formEncodedBarcode.runs.map((run, idx) => (
+                      <rect
+                        key={`${run.x}-${idx}`}
+                        x={run.x + 6}
+                        y={1}
+                        width={run.w}
+                        height={run.guard ? 34 : 30}
+                        fill="#111413"
+                      />
+                    ))}
+                  </svg>
+                  <span className="mt-1 font-mono-num text-xs font-bold tracking-[0.12em] text-[#0F3D2E]">
+                    {formBarcode.trim()}
+                  </span>
+                </div>
+              )}
+
               <button
                 type="submit"
                 className="w-full min-h-[50px] rounded-[10px] bg-[#0F3D2E] hover:bg-[#164E3B] text-white text-xs font-mono-num font-semibold uppercase tracking-[0.05em] shadow-[0_6px_16px_rgba(15,61,46,0.18)] transition"
@@ -1469,6 +1750,52 @@ export const StockInventoryView: React.FC<StockInventoryViewProps> = ({
           onClose={() => {
             setShowStickerModal(false);
             setStickerInitialProductId(null);
+          }}
+        />
+      )}
+      {scannerTarget && (
+        <BarcodeScannerModal
+          lang={lang}
+          category={category}
+          products={products}
+          mode={scannerTarget === 'product-form' ? 'stock-pick' : 'billing'}
+          submitLabel={scannerTarget === 'stock-in' ? 'Add to Stock Entry' : undefined}
+          onClose={() => setScannerTarget(null)}
+          onSelectForStock={(code, existing, prefill) => {
+            if (scannerTarget === 'product-form') {
+              setFormBarcode(code);
+              if (existing && !editingProduct) {
+                setFormName((prev) => prev || existing.name);
+                setFormPrice((prev) => prev || String(existing.price));
+              } else if (prefill) {
+                if (prefill.name) setFormName((prev) => prev || prefill.name || '');
+                if (prefill.price) setFormPrice((prev) => prev || prefill.price || '');
+                if (prefill.imageUrl) setFormImageUrl((prev) => prev || prefill.imageUrl || '');
+              }
+            }
+          }}
+          onAddExistingToCart={(existing) => {
+            setSelectedProdId(existing.id);
+            setAddedQty((prev) => (prev && Number(prev) > 0 ? prev : '10'));
+            setStockFormError('');
+            setScannerTarget(null);
+          }}
+          onSaveNewProductAndAdd={(newProd) => {
+            setScannedDraftProducts((prev) => ({...prev, [newProd.id]: newProd}));
+            setPendingEntries((prev) => [
+              ...prev,
+              {
+                productId: newProd.id,
+                productName: `${newProd.name} (New)`,
+                addedQty: newProd.stockQty,
+                unit: newProd.unit,
+                ...(newProd.costPrice !== undefined ? {costPrice: newProd.costPrice} : {}),
+                sellingPrice: newProd.price,
+              },
+            ]);
+            setAddedQty('');
+            setStockFormError('');
+            setScannerTarget(null);
           }}
         />
       )}

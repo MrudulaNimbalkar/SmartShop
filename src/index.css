@@ -60,6 +60,33 @@
   box-shadow: 0 14px 34px rgba(15, 61, 46, 0.06), 0 2px 8px rgba(15, 61, 46, 0.03);
 }
 
+#dukaansathi-barcode-reader {
+  width: 100% !important;
+  min-height: 240px;
+  position: relative;
+  border: none !important;
+}
+
+#dukaansathi-barcode-reader__scan_region {
+  width: 100% !important;
+  min-height: 240px !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0b2c21;
+}
+
+#dukaansathi-barcode-reader video {
+  width: 100% !important;
+  height: 260px !important;
+  object-fit: cover !important;
+  display: block !important;
+}
+
+#dukaansathi-barcode-reader__dashboard {
+  display: none !important;
+}
+
 @keyframes checkout-success-pop {
   0% {
     transform: scale(0.95);

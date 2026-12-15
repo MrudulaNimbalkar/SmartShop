@@ -1,5 +1,6 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
+  Barcode,
   Camera,
   Minus,
   Plus,
@@ -15,7 +16,9 @@ import {
   Package,
   Sparkles,
   Loader2,
+  CheckCircle2,
 } from 'lucide-react';
+import {KNOWN_BARCODE_FALLBACKS} from '../data/defaultCatalog';
 import {t} from '../i18n/translations';
 import {
   BillRecord,
@@ -30,9 +33,18 @@ import {requestAiVoiceCartParse} from '../utils/aiPricing';
 import {
   chimeForProductBatch,
   triggerInventoryAlertChime,
+  triggerScanFeedback,
   unlockAudioContext,
 } from '../utils/audioAlert';
-import {formatINR, getExpiryStatus, getLocalDateKey, getStockStatus} from '../utils/billing';
+import {encodeBarcode} from '../utils/barcodeStickers';
+import {
+  findProductByBarcode,
+  formatINR,
+  getExpiryStatus,
+  getLocalDateKey,
+  getStockStatus,
+  lookupBarcodeOnline,
+} from '../utils/billing';
 import {parseVoiceCartOrder} from '../utils/voice';
 import {BarcodeScannerModal} from './BarcodeScannerModal';
 import {LooseItemModal} from './LooseItemModal';
@@ -93,6 +105,25 @@ export const BillingView: React.FC<BillingViewProps> = ({
   onOpenLedger,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [barcodeInput, setBarcodeInput] = useState('');
+  const [barcodeNotice, setBarcodeNotice] = useState<{
+    kind: 'success' | 'info';
+    text: string;
+  } | null>(null);
+  const [unknownBarcodeForm, setUnknownBarcodeForm] = useState<{
+    code: string;
+    name: string;
+    price: string;
+    imageUrl?: string;
+    lookingUp?: boolean;
+  } | null>(null);
+
+  const barcodeGunInputRef = useRef<HTMLInputElement | null>(null);
+  const unknownNameInputRef = useRef<HTMLInputElement | null>(null);
+  const unknownPriceInputRef = useRef<HTMLInputElement | null>(null);
+  const unknownLookupCodeRef = useRef<string>('');
+  const unknownNameEditedRef = useRef(false);
+
   const [cart, setCart] = useState<CartItem[]>([]);
   const [discount, setDiscount] = useState<DiscountConfig>({type: 'flat', value: 0});
   const [includeGst, setIncludeGst] = useState<boolean>(settings.gstPercent > 0);
@@ -208,6 +239,107 @@ export const BillingView: React.FC<BillingViewProps> = ({
         lineTotal: Number((qtyInUnit * product.price).toFixed(2)),
       },
     ]);
+  };
+
+  const handleBarcodeGunSubmit = async (rawCode: string) => {
+    const code = rawCode.trim();
+    if (!code) return;
+
+    // Clear scanner gun box immediately on Enter
+    setBarcodeInput('');
+    unlockAudioContext();
+    triggerScanFeedback();
+
+    const matched = findProductByBarcode(products, code);
+    if (matched) {
+      if (matched.isLoose) {
+        setLooseProduct(matched);
+      } else {
+        addPackagedToCart(matched);
+      }
+      setBarcodeNotice({
+        kind: 'success',
+        text: `Added ${matched.name} (${formatINR(matched.price)})`,
+      });
+      setTimeout(() => barcodeGunInputRef.current?.focus(), 20);
+      return;
+    }
+
+    // Unknown barcode -> open compact quick-save form ("Save + add to bill")
+    unknownNameEditedRef.current = false;
+    unknownLookupCodeRef.current = code;
+    const fallback = KNOWN_BARCODE_FALLBACKS[code];
+    const onlineEligible = !fallback && typeof navigator !== 'undefined' && navigator.onLine;
+
+    setUnknownBarcodeForm({
+      code,
+      name: fallback?.name || '',
+      price: fallback ? String(fallback.suggestedPrice) : '',
+      imageUrl: fallback?.imageUrl,
+      lookingUp: onlineEligible,
+    });
+    setBarcodeNotice({
+      kind: 'info',
+      text: `New barcode #${code} — enter name & price to save once`,
+    });
+
+    setTimeout(() => {
+      if (fallback) {
+        unknownPriceInputRef.current?.focus();
+      } else {
+        unknownNameInputRef.current?.focus();
+      }
+    }, 50);
+
+    if (onlineEligible) {
+      const online = await lookupBarcodeOnline(code);
+      if (unknownLookupCodeRef.current === code) {
+        setUnknownBarcodeForm((prev) => {
+          if (!prev || prev.code !== code) return prev;
+          return {
+            ...prev,
+            name: !unknownNameEditedRef.current && online.found && online.name ? online.name : prev.name,
+            imageUrl: online.imageUrl || prev.imageUrl,
+            lookingUp: false,
+          };
+        });
+      }
+    }
+  };
+
+  const handleSaveUnknownBarcodeItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!unknownBarcodeForm) return;
+    const trimmedName = unknownBarcodeForm.name.trim();
+    const numericPrice = Number(unknownBarcodeForm.price);
+    if (!trimmedName || Number.isNaN(numericPrice) || numericPrice <= 0) return;
+
+    unlockAudioContext();
+    triggerScanFeedback();
+
+    const newProduct: Product = {
+      id: `prod-${Date.now()}`,
+      barcode: unknownBarcodeForm.code,
+      name: trimmedName,
+      ...(unknownBarcodeForm.imageUrl ? {imageUrl: unknownBarcodeForm.imageUrl} : {}),
+      category: settings.category,
+      isLoose: false,
+      unit: 'pack',
+      price: Number(numericPrice.toFixed(2)),
+      stockQty: 20,
+      minStockAlert: 5,
+      updatedAt: new Date().toISOString(),
+    };
+
+    onAddNewProduct(newProduct);
+    addPackagedToCart(newProduct);
+    setBarcodeNotice({
+      kind: 'success',
+      text: `Saved "${newProduct.name}" (${formatINR(newProduct.price)}) & added to bill`,
+    });
+    unknownLookupCodeRef.current = '';
+    setUnknownBarcodeForm(null);
+    setTimeout(() => barcodeGunInputRef.current?.focus(), 40);
   };
 
   const handleVoiceOrQuickOrder = async (rawInput: string) => {
@@ -733,7 +865,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
       </section>
 
       {/* Left Catalog & Scanner Column */}
-      <div className="lg:col-span-7 space-y-5">
+      <div className="lg:col-span-7 space-y-4">
         <div className="flex flex-col sm:flex-row gap-3">
           <button
             type="button"
@@ -741,25 +873,97 @@ export const BillingView: React.FC<BillingViewProps> = ({
               unlockAudioContext();
               setShowScanner(true);
             }}
-            className="min-h-[48px] px-5 rounded-[10px] bg-[#0F3D2E] text-white font-mono-num font-semibold text-xs uppercase tracking-[0.05em] shadow-[0_6px_16px_rgba(15,61,46,0.16)] inline-flex items-center justify-center gap-2.5 hover:bg-[#164E3B] active:scale-[0.98] transition shrink-0 whitespace-nowrap"
+            className="min-h-[48px] px-5 rounded-[10px] bg-[#0F3D2E] text-white font-mono-num font-semibold text-xs uppercase tracking-[0.05em] shadow-[0_6px_16px_rgba(15,61,46,0.16)] inline-flex items-center justify-center gap-2 hover:bg-[#164E3B] active:scale-[0.98] transition shrink-0 whitespace-nowrap"
           >
             <Camera className="w-4 h-4 text-[#C9A24B]" />
-            <span>{t(lang, 'scanBarcode')}</span>
+            <span>{lang === 'en' ? 'Scan' : t(lang, 'scanBarcode')}</span>
           </button>
 
-          <div className="flex-1 flex items-center gap-2">
+          {/* Scanner Gun & Hand-Typed Barcode Input Box */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleBarcodeGunSubmit(barcodeInput);
+            }}
+            className="flex-1 flex items-center gap-2"
+          >
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-[#6B726F] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Barcode className="w-4 h-4 text-[#0F3D2E] absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
+                ref={barcodeGunInputRef}
                 type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t(lang, 'searchPlaceholder')}
-                className="w-full min-h-[48px] pl-10 pr-4 rounded-[10px] border border-[#0F3D2E]/15 bg-white text-sm font-medium text-[#1E1E1E] placeholder:text-[#98A19D] focus:outline-none focus:border-[#0F3D2E] focus:ring-2 focus:ring-[#C9A24B]/20 transition"
+                inputMode="text"
+                autoComplete="off"
+                value={barcodeInput}
+                onChange={(e) => setBarcodeInput(e.target.value)}
+                placeholder="Scanner gun / Type barcode + Enter"
+                aria-label="Barcode scanner gun or manual barcode input"
+                className="w-full min-h-[48px] pl-10 pr-4 rounded-[10px] border border-[#C9A24B]/65 bg-[#FAF6EE] font-mono-num text-sm font-semibold text-[#0F3D2E] placeholder:text-[#6B726F] placeholder:font-sans placeholder:font-normal focus:outline-none focus:border-[#0F3D2E] focus:bg-white focus:ring-2 focus:ring-[#C9A24B]/25 transition"
               />
             </div>
-            <VoiceMicButton lang={lang} onTranscript={(txt) => setSearchQuery(txt)} />
+            <button
+              type="submit"
+              disabled={!barcodeInput.trim()}
+              className="min-h-[48px] px-4 rounded-[10px] border border-[#0F3D2E]/15 bg-white hover:bg-[#F4EEDF] disabled:opacity-45 text-[#0F3D2E] font-mono-num font-semibold text-xs uppercase tracking-[0.04em] transition shrink-0"
+            >
+              Add
+            </button>
+          </form>
+        </div>
+
+        {barcodeNotice && (
+          <div
+            className={`flex items-center justify-between gap-2 px-3.5 py-2 rounded-[10px] border text-xs font-mono-num font-semibold ${
+              barcodeNotice.kind === 'success'
+                ? 'border-[#0F3D2E]/20 bg-[#E8EFEA] text-[#0F3D2E]'
+                : 'border-[#C9A24B]/50 bg-[#F4EEDF] text-[#0F3D2E]'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{barcodeNotice.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBarcodeNotice(null)}
+              aria-label="Dismiss barcode notice"
+              className="text-[#0F3D2E] hover:text-[#D9694A] shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
+        )}
+
+        {/* Product Search & Voice Search */}
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[#6B726F] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter') return;
+                const q = searchQuery.trim();
+                if (!q) return;
+                const exactBarcode = findProductByBarcode(products, q);
+                if (exactBarcode) {
+                  e.preventDefault();
+                  unlockAudioContext();
+                  triggerScanFeedback();
+                  if (exactBarcode.isLoose) {
+                    setLooseProduct(exactBarcode);
+                  } else {
+                    addPackagedToCart(exactBarcode);
+                  }
+                  setSearchQuery('');
+                }
+              }}
+              placeholder={t(lang, 'searchPlaceholder')}
+              className="w-full min-h-[46px] pl-10 pr-4 rounded-[10px] border border-[#0F3D2E]/15 bg-white text-sm font-medium text-[#1E1E1E] placeholder:text-[#98A19D] focus:outline-none focus:border-[#0F3D2E] focus:ring-2 focus:ring-[#C9A24B]/20 transition"
+            />
+          </div>
+          <VoiceMicButton lang={lang} onTranscript={(txt) => setSearchQuery(txt)} />
         </div>
 
         {/* Quick Assist Voice Bill Ribbon */}
@@ -1006,6 +1210,134 @@ export const BillingView: React.FC<BillingViewProps> = ({
           }}
         />
       )}
+
+      {/* Unknown Barcode Quick-Learn Modal (from Scanner Gun / Hand-Typed Box) */}
+      {unknownBarcodeForm && (() => {
+        const encodedUnknown = encodeBarcode(unknownBarcodeForm.code);
+        return (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0F3D2E]/50 backdrop-blur-sm p-0 sm:p-4">
+            <div className="w-full sm:max-w-md bg-white rounded-t-[22px] sm:rounded-[20px] border border-[#0F3D2E]/15 shadow-[0_24px_56px_rgba(15,61,46,0.22)] overflow-hidden">
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#0F3D2E]/12 bg-[#FAF6EE]">
+                <div>
+                  <h3 className="font-display font-bold text-xl text-[#0F3D2E]">
+                    New Item Barcode
+                  </h3>
+                  <p className="text-xs font-mono-num text-[#6B726F]">
+                    Save once — adds directly next time
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    unknownLookupCodeRef.current = '';
+                    setUnknownBarcodeForm(null);
+                    setTimeout(() => barcodeGunInputRef.current?.focus(), 20);
+                  }}
+                  aria-label="Close new item form"
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-[10px] border border-[#0F3D2E]/15 bg-white text-[#0F3D2E] hover:bg-[#F4EEDF] transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveUnknownBarcodeItem} className="p-5 space-y-4">
+                {encodedUnknown && (
+                  <div className="p-3 rounded-[12px] border border-[#C9A24B]/50 bg-[#FAF6EE] flex flex-col items-center">
+                    <div className="w-full max-w-[220px] px-3 py-1.5 rounded-[8px] bg-white border border-[#0F3D2E]/12 flex flex-col items-center">
+                      <svg
+                        viewBox={`0 0 ${encodedUnknown.totalModules + 12} 40`}
+                        className="w-full h-10 block"
+                        preserveAspectRatio="none"
+                        shapeRendering="crispEdges"
+                      >
+                        {encodedUnknown.runs.map((run, idx) => (
+                          <rect
+                            key={`${run.x}-${idx}`}
+                            x={run.x + 6}
+                            y={1}
+                            width={run.w}
+                            height={run.guard ? 38 : 33}
+                            fill="#111413"
+                          />
+                        ))}
+                      </svg>
+                      <span className="mt-1 font-mono-num text-xs font-bold tracking-[0.14em] text-[#0F3D2E]">
+                        {unknownBarcodeForm.code}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {unknownBarcodeForm.lookingUp && (
+                  <div className="flex items-center justify-center gap-2 text-xs font-mono-num text-[#6B726F]">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C9A24B]" />
+                    <span>{t(lang, 'searchingOnline')}</span>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[11px] font-mono-num font-semibold uppercase tracking-[0.08em] text-[#6B726F] mb-1">
+                    Item Name
+                  </label>
+                  <input
+                    ref={unknownNameInputRef}
+                    type="text"
+                    required
+                    value={unknownBarcodeForm.name}
+                    onChange={(e) => {
+                      unknownNameEditedRef.current = true;
+                      const val = e.target.value;
+                      setUnknownBarcodeForm((prev) => (prev ? {...prev, name: val} : prev));
+                    }}
+                    placeholder="e.g. Parle-G Biscuit 100g"
+                    className="w-full min-h-[46px] px-3.5 rounded-[10px] border border-[#0F3D2E]/15 bg-white text-sm text-[#1E1E1E] focus:outline-none focus:border-[#0F3D2E]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-mono-num font-semibold uppercase tracking-[0.08em] text-[#6B726F] mb-1">
+                    Price (₹)
+                  </label>
+                  <input
+                    ref={unknownPriceInputRef}
+                    type="number"
+                    required
+                    min="0.5"
+                    step="0.5"
+                    value={unknownBarcodeForm.price}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setUnknownBarcodeForm((prev) => (prev ? {...prev, price: val} : prev));
+                    }}
+                    placeholder="0.00"
+                    className="w-full min-h-[46px] px-3.5 rounded-[10px] border border-[#C9A24B] bg-[#F4EEDF]/50 font-mono-num font-semibold text-sm text-[#0F3D2E] focus:outline-none focus:border-[#0F3D2E]"
+                  />
+                </div>
+
+                <div className="flex gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unknownLookupCodeRef.current = '';
+                      setUnknownBarcodeForm(null);
+                      setTimeout(() => barcodeGunInputRef.current?.focus(), 20);
+                    }}
+                    className="min-h-[46px] px-4 rounded-[10px] border border-[#0F3D2E]/15 bg-white text-xs font-mono-num font-semibold uppercase text-[#6B726F] hover:text-[#0F3D2E] transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 min-h-[46px] rounded-[10px] bg-[#0F3D2E] hover:bg-[#164E3B] text-white text-xs font-mono-num font-semibold uppercase tracking-[0.05em] shadow-[0_6px_16px_rgba(15,61,46,0.18)] transition"
+                  >
+                    Save + add to bill
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {looseProduct && (
         <LooseItemModal

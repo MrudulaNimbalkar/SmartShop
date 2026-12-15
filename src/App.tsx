@@ -790,6 +790,7 @@ export default function App() {
     const uid = fbUser.uid;
     const category = settings.category;
     const updatedProducts: {id: string; stockQty: number; price?: number; costPrice?: number}[] = [];
+    const fullUpdatedProducts: Product[] = [];
 
     const existingUpdated = shopBucket.products.map((prod) => {
       const added = log.items.filter((i) => i.productId === prod.id);
@@ -805,19 +806,21 @@ export default function App() {
         typeof lastEntry.sellingPrice === 'number' && !isNaN(lastEntry.sellingPrice) && lastEntry.sellingPrice > 0
           ? lastEntry.sellingPrice
           : prod.price;
-      updatedProducts.push({
-        id: prod.id,
-        stockQty: nextQty,
-        price: nextPrice,
-        ...(nextCost !== undefined ? {costPrice: nextCost} : {}),
-      });
-      return {
+      const updatedProd: Product = {
         ...prod,
         stockQty: nextQty,
         price: nextPrice,
         ...(nextCost !== undefined ? {costPrice: nextCost} : {}),
         updatedAt: new Date().toISOString(),
       };
+      updatedProducts.push({
+        id: prod.id,
+        stockQty: nextQty,
+        price: nextPrice,
+        ...(nextCost !== undefined ? {costPrice: nextCost} : {}),
+      });
+      fullUpdatedProducts.push(updatedProd);
+      return updatedProd;
     });
 
     const existingIds = new Set(shopBucket.products.map((p) => p.id));
@@ -839,7 +842,14 @@ export default function App() {
       return next;
     });
 
-    void recordStockInToDb(uid, category, log, updatedProducts, uniqueNewProducts);
+    void recordStockInToDb(
+      uid,
+      category,
+      log,
+      updatedProducts,
+      uniqueNewProducts,
+      fullUpdatedProducts
+    );
   };
 
   const handleAddExpense = (expense: ShopExpense) => {
@@ -1242,6 +1252,7 @@ export default function App() {
             category={settings.category}
             shopName={settings.shopName}
             products={categoryProducts}
+            stockLogs={shopBucket.stockLogs}
             onSaveProduct={handleSaveProduct}
             onDeleteProduct={handleDeleteProduct}
             onLogStockIn={handleLogStockIn}

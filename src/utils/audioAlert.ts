@@ -95,6 +95,46 @@ export function saveScanChimeEnabled(enabled: boolean): void {
   });
 }
 
+export function playBarcodeScanBeep(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const emitBeep = () => {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1850, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.28, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    osc.stop(now + 0.11);
+  };
+
+  if (ctx.state === 'suspended') {
+    void ctx.resume().then(emitBeep).catch(() => {});
+  } else {
+    emitBeep();
+  }
+}
+
+export function triggerScanFeedback(): void {
+  playBarcodeScanBeep();
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(65);
+    }
+  } catch {
+    // Ignore vibration errors on unsupported browsers
+  }
+}
+
 export function playStockExpiryAlertChime(severity: 'warning' | 'urgent' = 'warning'): void {
   const ctx = getAudioContext();
   if (!ctx) return;

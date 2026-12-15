@@ -74,10 +74,14 @@ function isOfflineOrUnavailable(error: unknown): boolean {
   const msg = (err?.message || '').toLowerCase();
   return (
     code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
     code === 'failed-precondition' ||
     msg.includes('offline') ||
     msg.includes('network') ||
     msg.includes('unavailable') ||
+    msg.includes('timed out') ||
+    msg.includes('did not respond') ||
+    msg.includes('could not reach') ||
     (typeof navigator !== 'undefined' && !navigator.onLine)
   );
 }
@@ -900,22 +904,24 @@ export async function recordStockInToDb(
   category: ShopCategory,
   log: StockInLog,
   updatedProducts: {id: string; stockQty: number; price?: number; costPrice?: number}[],
-  newProducts: Product[] = []
+  newProducts: Product[] = [],
+  fullUpdatedProducts: Product[] = []
 ): Promise<void> {
   const path = `users/${uid}/shops/${category}/stockLogs/${log.id}`;
+  const logRef = doc(db, 'users', uid, 'shops', category, 'stockLogs', log.id);
+  const logPayload: Record<string, unknown> = {
+    ownerId: uid,
+    id: log.id,
+    supplierNote: (log.supplierNote || '').slice(0, 200),
+    items: stripUndefinedDeep(log.items.slice(0, 100)),
+    createdAt: serverTimestamp(),
+  };
+  if (log.photoDataUrl && log.photoDataUrl.length <= 250000) {
+    logPayload.photoDataUrl = log.photoDataUrl;
+  }
+
   try {
     const batch = writeBatch(db);
-    const logRef = doc(db, 'users', uid, 'shops', category, 'stockLogs', log.id);
-    const logPayload: Record<string, unknown> = {
-      ownerId: uid,
-      id: log.id,
-      supplierNote: (log.supplierNote || '').slice(0, 200),
-      items: stripUndefinedDeep(log.items.slice(0, 100)),
-      createdAt: serverTimestamp(),
-    };
-    if (log.photoDataUrl) {
-      logPayload.photoDataUrl = log.photoDataUrl.slice(0, 250000);
-    }
     batch.set(logRef, logPayload);
 
     for (const prod of newProducts) {
@@ -939,6 +945,53 @@ export async function recordStockInToDb(
     }
     await settleOfflineSafe(batch.commit(), OperationType.WRITE, path);
   } catch (error) {
+    if (isNotFound(error)) {
+      try {
+        await settleOfflineSafe(setDoc(logRef, logPayload), OperationType.WRITE, path);
+        for (const prod of newProducts) {
+          const prodRef = doc(db, 'users', uid, 'shops', category, 'products', prod.id);
+          await settleOfflineSafe(
+            setDoc(prodRef, buildProductPayload(uid, {...prod, category}, true)),
+            OperationType.WRITE,
+            `users/${uid}/shops/${category}/products/${prod.id}`
+          );
+        }
+        for (const prod of updatedProducts) {
+          const prodRef = doc(db, 'users', uid, 'shops', category, 'products', prod.id);
+          const pPath = `users/${uid}/shops/${category}/products/${prod.id}`;
+          const patch: Record<string, unknown> = {
+            stockQty: Math.max(0, Number(prod.stockQty) || 0),
+            updatedAt: serverTimestamp(),
+          };
+          if (typeof prod.price === 'number' && !isNaN(prod.price) && prod.price > 0) {
+            patch.price = Number(prod.price);
+          }
+          if (typeof prod.costPrice === 'number' && !isNaN(prod.costPrice) && prod.costPrice >= 0) {
+            patch.costPrice = Number(prod.costPrice);
+          }
+          try {
+            await settleOfflineSafe(updateDoc(prodRef, patch), OperationType.UPDATE, pPath);
+          } catch (updErr) {
+            if (isNotFound(updErr)) {
+              const full = fullUpdatedProducts.find((fp) => fp.id === prod.id);
+              if (full) {
+                await settleOfflineSafe(
+                  setDoc(prodRef, buildProductPayload(uid, {...full, category}, true)),
+                  OperationType.WRITE,
+                  pPath
+                );
+              }
+            } else {
+              handleFirestoreNonFatal(updErr, OperationType.UPDATE, pPath);
+            }
+          }
+        }
+        return;
+      } catch (fallbackErr) {
+        handleFirestoreNonFatal(fallbackErr, OperationType.WRITE, path);
+        return;
+      }
+    }
     handleFirestoreNonFatal(error, OperationType.WRITE, path);
   }
 }
